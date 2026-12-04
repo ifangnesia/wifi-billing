@@ -1127,6 +1127,40 @@
                 return;
             }
 
+            // Helper konversi tanggal ke Excel Serial Number (agar terbaca murni sebagai Short Date tanpa geser timezone)
+            const parseExcelDateSerial = (dateVal, fallbackTimestamp) => {
+                let y, m, d;
+                if (typeof dateVal === 'string' && dateVal.trim()) {
+                    const s = dateVal.trim();
+                    let match = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+                    if (match) {
+                        y = parseInt(match[1], 10);
+                        m = parseInt(match[2], 10);
+                        d = parseInt(match[3], 10);
+                    } else {
+                        match = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+                        if (match) {
+                            d = parseInt(match[1], 10);
+                            m = parseInt(match[2], 10);
+                            y = parseInt(match[3], 10);
+                        }
+                    }
+                }
+                if ((!y || !m || !d) && fallbackTimestamp) {
+                    const dt = new Date(fallbackTimestamp);
+                    if (!isNaN(dt.getTime())) {
+                        y = dt.getFullYear();
+                        m = dt.getMonth() + 1;
+                        d = dt.getDate();
+                    }
+                }
+                if (y && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+                    const serial = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+                    if (Number.isFinite(serial) && serial > 0) return serial;
+                }
+                return null;
+            };
+
             // TAHAP 1: PERSIAPAN DATA & PERHITUNGAN
             const formattedData = reportData.map(tx => {
                 const client = dataPelanggan.find(p => p.idClient === tx.idClient) || {};
@@ -1141,45 +1175,39 @@
                 if (!mbps && client.mbps) mbps = parseInt(client.mbps, 10) || 0;
                 if (!mbps && tx.mbps) mbps = parseInt(tx.mbps, 10) || 0;
                 
-                const nominal = parseInt(tx.nominal) || 0;
+                const nominal = parseInt(tx.nominal, 10) || 0;
                 let cash = 0;
                 let tf = 0;
                 const metode = (tx.metode || '').trim().toUpperCase();
                 if (metode === 'CASH') cash = nominal;
                 if (metode === 'TRANSFER' || metode === 'TF') tf = nominal;
                 
-                const ppn = nominal * 0.11;
-                const bph = nominal * 0.0175;
-                const pph = nominal * 0.02;
+                const ppn = Math.round(nominal * 0.11);
+                const bph = Math.round(nominal * 0.0175);
+                const pph = Math.round(nominal * 0.02);
                 
                 const noHp = client.noWa || client.noHp || tx.noWa || '-';
                 const ket = client.detailAlamat || client.alamat || tx.detailAlamat || '-';
-                
-                // Format tanggal YYYY-MM-DD ke DD-MM-YYYY jika memungkinkan
-                let tglFmt = tx.tanggalTransaksi || '-';
-                if (tglFmt.includes('-')) {
-                    const p = tglFmt.split('-');
-                    if (p.length === 3) tglFmt = `${p[2]}-${p[1]}-${p[0]}`;
-                }
+                const tglSerial = parseExcelDateSerial(tx.tanggalTransaksi, tx.timestamp);
 
                 return {
-                    tgl: tglFmt,
+                    tglSerial: tglSerial,
+                    tglFallback: tx.tanggalTransaksi || '-',
                     biaya: nominal,
-                    nama: tx.namaClient || client.namaClient || '-',
-                    id: tx.idClient || '-',
-                    noHp: noHp,
+                    nama: String(tx.namaClient || client.namaClient || '-'),
+                    id: String(tx.idClient || '-'),
+                    noHp: String(noHp),
                     mbps: mbps,
                     cash: cash,
                     tf: tf,
                     ppn: ppn,
                     bph: bph,
                     pph: pph,
-                    ket: ket
+                    ket: String(ket)
                 };
             });
 
-            // TAHAP 2: HITUNG TOTAL KESELURUHAN (GLOBAL TOTAL)
-            let allTotalBiaya = 0;
+            // TAHAP 2: HITUNG TOTAL KESELURUHAN (UNTUK CACHED VALUE RUMUS EXCEL)
             let allTotalMbps = 0;
             let allTotalCash = 0;
             let allTotalTf = 0;
@@ -1188,7 +1216,6 @@
             let allTotalPph = 0;
 
             formattedData.forEach(row => {
-                allTotalBiaya += row.biaya;
                 allTotalMbps += row.mbps;
                 allTotalCash += row.cash;
                 allTotalTf += row.tf;
@@ -1201,7 +1228,9 @@
             const allTotalPajak = allTotalPpn + allTotalBph + allTotalPph;
             const allNetTotal = allTotalBayar - allTotalPajak;
 
-            const formatRupiah = (num) => 'Rp ' + Math.round(num || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+            // Format Number Excel: Currency Rupiah ([$Rp-421]#,##0) & Built-in Short Date (m/d/yy = numFmtId 14)
+            const CURRENCY_FMT = '[$Rp-421]#,##0';
+            const SHORT_DATE_FMT = 'm/d/yy';
 
             // FORMAT PERIODE & AREA
             const monthNames = [
@@ -1243,76 +1272,158 @@
                 areaVal = filterArea.toUpperCase();
             }
 
-            // TAHAP 3: MENYUSUN DATA EXCEL (AOA)
+            // TAHAP 3: MENYUSUN DATA EXCEL (AOA - ANGKA MURNI & SERIAL TANGGAL)
             const ws_data = [];
 
-            // Row 0: Info Atas
+            // Row 0 (Excel Row 1): Info Atas
             ws_data.push([
-                `PERIODE ${periodeFormatted}`, '', '', '',
-                'LAPORAN TRANSAKSI BULANAN', '', '', '', '', '', '',
-                `AREA ${areaVal}`, ''
+                `PERIODE ${periodeFormatted}`, null, null, null,
+                'LAPORAN TRANSAKSI BULANAN', null, null, null, null, null, null,
+                `AREA ${areaVal}`, null
             ]);
 
-            // Row 1 & 2: Header Tabel
+            // Row 1 & 2 (Excel Row 2 & 3): Header Tabel
             ws_data.push([
                 'NO',
-                'IDENTITAS KLIENT', '', '', '', '', '',
-                'PEMBAYARAN', '',
-                'PAJAK', '', '',
+                'IDENTITAS KLIENT', null, null, null, null, null,
+                'PEMBAYARAN', null,
+                'PAJAK', null, null,
                 'KET'
             ]);
             ws_data.push([
-                '',
+                null,
                 'TGL', 'BIAYA', 'NAMA', 'ID', 'NO HP', 'MBPS',
                 'CASH', 'TF',
                 'PPN 11%', 'BPH USO KSO 1,75%', 'PPH 23 2%',
-                ''
+                null
             ]);
 
-            // Data Rows (Mulai Row Index 3)
+            // Data Rows (Mulai Row Index 3 / Excel Row 4)
+            const firstDataRowIdx = ws_data.length; // 3 -> Excel Row 4
             formattedData.forEach((row, i) => {
                 ws_data.push([
                     i + 1,
-                    row.tgl,
-                    formatRupiah(row.biaya),
+                    row.tglSerial !== null ? row.tglSerial : row.tglFallback,
+                    row.biaya,
                     row.nama,
                     row.id,
                     row.noHp,
                     row.mbps,
-                    formatRupiah(row.cash),
-                    formatRupiah(row.tf),
-                    formatRupiah(row.ppn),
-                    formatRupiah(row.bph),
-                    formatRupiah(row.pph),
+                    row.cash,
+                    row.tf,
+                    row.ppn,
+                    row.bph,
+                    row.pph,
                     row.ket
                 ]);
             });
+            const lastDataRowIdx = ws_data.length - 1;
+
+            // Excel 1-based row numbers untuk rumus
+            const firstDataExcelRow = firstDataRowIdx + 1; // 4
+            const lastDataExcelRow = lastDataRowIdx + 1;
 
             // Footer Row 1: SUB TOTAL
             const footerRow1Idx = ws_data.length;
+            const subTotalExcelRow = footerRow1Idx + 1;
             ws_data.push([
-                'SUB TOTAL', '', '', '', '', '',
+                'SUB TOTAL', null, null, null, null, null,
                 allTotalMbps,
-                formatRupiah(allTotalCash),
-                formatRupiah(allTotalTf),
-                formatRupiah(allTotalPpn),
-                formatRupiah(allTotalBph),
-                formatRupiah(allTotalPph),
+                allTotalCash,
+                allTotalTf,
+                allTotalPpn,
+                allTotalBph,
+                allTotalPph,
                 'GRAND TOTAL - PAJAK'
             ]);
 
             // Footer Row 2: GRAND TOTAL
             const footerRow2Idx = ws_data.length;
+            const grandTotalExcelRow = footerRow2Idx + 1;
             ws_data.push([
-                'GRAND TOTAL', '', '', '', '', '',
+                'GRAND TOTAL', null, null, null, null, null,
                 'MBPS',
-                formatRupiah(allTotalBayar), '',
-                formatRupiah(allTotalPajak), '', '',
-                formatRupiah(allNetTotal)
+                allTotalBayar, null,
+                allTotalPajak, null, null,
+                allNetTotal
             ]);
 
             // Buat worksheet dari array data
             const ws = XLSX.utils.aoa_to_sheet(ws_data);
+
+            // TAHAP 3B: TERAPKAN FORMAT SHORT DATE, CURRENCY, & RUMUS KALKULASI
+            const currencyCols = [2, 7, 8, 9, 10, 11]; // C (BIAYA), H (CASH), I (TF), J (PPN), K (BPH), L (PPH)
+            for (let r = firstDataRowIdx; r <= lastDataRowIdx; r++) {
+                // Kolom B (TGL) -> Short Date
+                const tglAddr = XLSX.utils.encode_cell({ r: r, c: 1 });
+                if (ws[tglAddr] && ws[tglAddr].t === 'n') {
+                    ws[tglAddr].z = SHORT_DATE_FMT;
+                }
+                // Semua kolom nominal uang -> Currency
+                currencyCols.forEach(c => {
+                    const addr = XLSX.utils.encode_cell({ r: r, c: c });
+                    if (ws[addr] && ws[addr].t === 'n') {
+                        ws[addr].z = CURRENCY_FMT;
+                    }
+                });
+            }
+
+            // Rumus Footer Row 1 (SUB TOTAL)
+            ws[XLSX.utils.encode_cell({ r: footerRow1Idx, c: 6 })] = {
+                t: 'n',
+                f: `SUM(G${firstDataExcelRow}:G${lastDataExcelRow})`,
+                v: allTotalMbps
+            };
+            ws[XLSX.utils.encode_cell({ r: footerRow1Idx, c: 7 })] = {
+                t: 'n',
+                f: `SUM(H${firstDataExcelRow}:H${lastDataExcelRow})`,
+                v: allTotalCash,
+                z: CURRENCY_FMT
+            };
+            ws[XLSX.utils.encode_cell({ r: footerRow1Idx, c: 8 })] = {
+                t: 'n',
+                f: `SUM(I${firstDataExcelRow}:I${lastDataExcelRow})`,
+                v: allTotalTf,
+                z: CURRENCY_FMT
+            };
+            ws[XLSX.utils.encode_cell({ r: footerRow1Idx, c: 9 })] = {
+                t: 'n',
+                f: `SUM(J${firstDataExcelRow}:J${lastDataExcelRow})`,
+                v: allTotalPpn,
+                z: CURRENCY_FMT
+            };
+            ws[XLSX.utils.encode_cell({ r: footerRow1Idx, c: 10 })] = {
+                t: 'n',
+                f: `SUM(K${firstDataExcelRow}:K${lastDataExcelRow})`,
+                v: allTotalBph,
+                z: CURRENCY_FMT
+            };
+            ws[XLSX.utils.encode_cell({ r: footerRow1Idx, c: 11 })] = {
+                t: 'n',
+                f: `SUM(L${firstDataExcelRow}:L${lastDataExcelRow})`,
+                v: allTotalPph,
+                z: CURRENCY_FMT
+            };
+
+            // Rumus Footer Row 2 (GRAND TOTAL)
+            ws[XLSX.utils.encode_cell({ r: footerRow2Idx, c: 7 })] = {
+                t: 'n',
+                f: `SUM(H${subTotalExcelRow}:I${subTotalExcelRow})`,
+                v: allTotalBayar,
+                z: CURRENCY_FMT
+            };
+            ws[XLSX.utils.encode_cell({ r: footerRow2Idx, c: 9 })] = {
+                t: 'n',
+                f: `SUM(J${subTotalExcelRow}:L${subTotalExcelRow})`,
+                v: allTotalPajak,
+                z: CURRENCY_FMT
+            };
+            ws[XLSX.utils.encode_cell({ r: footerRow2Idx, c: 12 })] = {
+                t: 'n',
+                f: `H${grandTotalExcelRow}-J${grandTotalExcelRow}`,
+                v: allNetTotal,
+                z: CURRENCY_FMT
+            };
 
             // TAHAP 4: MERGE CELLS (Sesuai Lampiran 2 & 3)
             ws['!merges'] = [
@@ -1340,17 +1451,17 @@
             // TAHAP 5: LEBAR KOLOM (Auto Widths Sesuai Isi)
             ws['!cols'] = [
                 { wch: 6 },  // NO
-                { wch: 12 }, // TGL
-                { wch: 15 }, // BIAYA
+                { wch: 13 }, // TGL
+                { wch: 16 }, // BIAYA
                 { wch: 25 }, // NAMA
                 { wch: 16 }, // ID
                 { wch: 16 }, // NO HP
                 { wch: 8 },  // MBPS
-                { wch: 16 }, // CASH
-                { wch: 16 }, // TF
-                { wch: 15 }, // PPN 11%
+                { wch: 18 }, // CASH
+                { wch: 18 }, // TF
+                { wch: 16 }, // PPN 11%
                 { wch: 22 }, // BPH USO KSO 1,75%
-                { wch: 15 }, // PPH 23 2%
+                { wch: 16 }, // PPH 23 2%
                 { wch: 32 }  // KET
             ];
 
