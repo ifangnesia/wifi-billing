@@ -376,7 +376,7 @@
                     if(typeof nominalStr === 'string') {
                         nominalStr = nominalStr.replace(/[^0-9]/g, '');
                     }
-                    unpaidTagihan += (Number(nominalStr) || 0);
+                    unpaidTagihan += (Number(nominalStr) || 0) + (parseInt(p.tunggakan, 10) || 0);
                 }
             });
 
@@ -408,17 +408,21 @@
             const top5 = sortedTx.slice(0, 5);
 
             top5.forEach(tx => {
-                const isLunas = tx.status && tx.status.toLowerCase() === 'lunas';
+                const nominalKurang = parseInt(tx.nominalKurang, 10) || 0;
+                const isLunas = nominalKurang === 0 && tx.status && tx.status.toLowerCase() === 'lunas';
                 const statusBadge = isLunas 
                     ? '<span class="px-2.5 py-1 text-xs font-medium rounded-full bg-green-100 text-green-800 border border-green-200">Lunas</span>'
-                    : `<span class="px-2.5 py-1 text-xs font-medium rounded-full bg-amber-100 text-amber-800 border border-amber-200">${tx.status || 'Pending'}</span>`;
+                    : `<span class="px-2.5 py-1 text-xs font-medium rounded-full bg-gray-100 text-gray-800 border border-gray-200">${tx.status || 'Pending'}</span>`;
                 
                 const tr = document.createElement('tr');
                 tr.className = 'hover:bg-gray-50 transition-colors';
                 tr.innerHTML = `
                     <td class="py-4 px-6 text-gray-600">${formatTanggalPendek(tx.tanggalTransaksi)}</td>
                     <td class="py-4 px-6 font-medium text-gray-800">${tx.namaClient}</td>
-                    <td class="py-4 px-6 font-semibold text-gray-800">${formatRupiah(tx.nominal)}</td>
+                    <td class="py-4 px-6 font-semibold text-gray-800">
+                        <div>${formatRupiah(tx.nominal)}</div>
+                        ${nominalKurang > 0 ? `<div class="text-xs font-normal text-gray-500">Kurang: -${formatRupiah(nominalKurang)}</div>` : ''}
+                    </td>
                     <td class="py-4 px-6"><span class="px-2.5 py-1 text-xs font-medium rounded-md bg-gray-100 text-gray-600 border border-gray-200">${tx.metode}</span></td>
                     <td class="py-4 px-6">${statusBadge}</td>
                 `;
@@ -445,7 +449,7 @@
             txData.forEach(tx => {
                 if(tx.tanggalTransaksi) {
                     let key = tx.tanggalTransaksi.substring(0, 7); // "YYYY-MM"
-                    if(monthlyData[key] && tx.status && tx.status.toLowerCase() === 'lunas') {
+                    if(monthlyData[key] && (!tx.status || tx.status.toLowerCase() !== 'batal')) {
                         monthlyData[key].sum += (Number(tx.nominal) || 0);
                     }
                 }

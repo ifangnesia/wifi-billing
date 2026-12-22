@@ -220,8 +220,14 @@
                         <!-- Render via JS based on role -->
                     </div>
                     <div>
-                        <label for="input-nominal" class="block text-sm font-medium text-gray-700 mb-1">Nominal Uang (Rp)</label>
+                        <label for="input-nominal" class="block text-sm font-medium text-gray-700 mb-1">Total Tagihan (Rp)</label>
                         <input type="number" id="input-nominal" class="w-full px-4 py-2 border border-gray-300 bg-gray-100 rounded-lg focus:outline-none cursor-not-allowed text-gray-600" required readonly>
+                        <p id="info-tunggakan" class="hidden text-xs text-gray-600 mt-1"></p>
+                    </div>
+                    <div>
+                        <label for="input-nominal-bayar" class="block text-sm font-medium text-gray-700 mb-1">Nominal Bayar (Rp)</label>
+                        <input type="number" id="input-nominal-bayar" min="1" placeholder="Masukkan nominal yang dibayarkan" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 text-gray-800 font-semibold" required>
+                        <p id="info-kurang-bayar" class="hidden text-xs mt-1 font-medium"></p>
                     </div>
                     <div>
                         <label for="input-metode" class="block text-sm font-medium text-gray-700 mb-1">Metode Pembayaran</label>
@@ -308,6 +314,39 @@
         const inputMetode = document.getElementById('input-metode');
         const containerBukti = document.getElementById('container-bukti');
         const inputNominal = document.getElementById('input-nominal');
+        const inputNominalBayar = document.getElementById('input-nominal-bayar');
+        const infoTunggakan = document.getElementById('info-tunggakan');
+        const infoKurangBayar = document.getElementById('info-kurang-bayar');
+
+        function updatePreviewKurangBayar() {
+            const totalTagihan = parseInt(inputNominal.value, 10) || 0;
+            const nominalBayar = parseInt(inputNominalBayar.value, 10) || 0;
+
+            if (!totalTagihan) {
+                infoKurangBayar.classList.add('hidden');
+                infoKurangBayar.textContent = '';
+                return;
+            }
+
+            if (nominalBayar > totalTagihan) {
+                infoKurangBayar.textContent = `Nominal bayar tidak boleh melebihi total tagihan (${formatRupiah(totalTagihan)}).`;
+                infoKurangBayar.className = 'text-xs mt-1 font-medium text-amber-700';
+                return;
+            }
+
+            const kurang = Math.max(0, totalTagihan - nominalBayar);
+            if (kurang > 0) {
+                const selectedClient = dataPelanggan.find(p => p.idClient === inputNama.value);
+                const hargaPaketAsli = selectedClient ? (parseInt(selectedClient.nominalPaket, 10) || 0) : totalTagihan;
+                const tagihanBulanDepan = hargaPaketAsli + kurang;
+                infoKurangBayar.textContent = `Kurang bayar: -${formatRupiah(kurang)} (tagihan bulan depan menjadi ${formatRupiah(tagihanBulanDepan)})`;
+                infoKurangBayar.className = 'text-xs mt-1 font-medium text-gray-700';
+            } else {
+                infoKurangBayar.textContent = 'Pembayaran penuh (Lunas)';
+                infoKurangBayar.className = 'text-xs mt-1 font-medium text-green-600';
+            }
+        }
+        inputNominalBayar.addEventListener('input', updatePreviewKurangBayar);
 
         function renderAreaInput() {
             const role = localStorage.getItem('userRole');
@@ -339,6 +378,8 @@
         function tutupModal() {
             modal.classList.add('hidden');
             formPembayaran.reset();
+            if (infoTunggakan) { infoTunggakan.classList.add('hidden'); infoTunggakan.textContent = ''; }
+            if (infoKurangBayar) { infoKurangBayar.classList.add('hidden'); infoKurangBayar.textContent = ''; }
             cekMetodePembayaran(); 
         }
 
@@ -467,7 +508,7 @@
             today.setHours(0,0,0,0);
 
             dataPelanggan.forEach(p => {
-                const nom = p.nominalPaket || 0;
+                const nom = (parseInt(p.nominalPaket, 10) || 0) + (parseInt(p.tunggakan, 10) || 0);
                 if (!p.isInactive) {
                     estimasi += nom;
                     let isOverdue = false;
@@ -501,10 +542,30 @@
             if (selectedId) {
                 const client = dataPelanggan.find(p => p.idClient === selectedId);
                 if (client) {
-                    inputNominal.value = client.nominalPaket || 0;
+                    const hargaPaket = parseInt(client.nominalPaket, 10) || 0;
+                    const tunggakanSebelumnya = parseInt(client.tunggakan, 10) || 0;
+                    const totalTagihan = hargaPaket + tunggakanSebelumnya;
+
+                    inputNominal.value = totalTagihan;
+                    inputNominalBayar.value = totalTagihan;
+                    inputNominalBayar.max = totalTagihan;
+
+                    if (tunggakanSebelumnya > 0) {
+                        infoTunggakan.textContent = `Paket ${formatRupiah(hargaPaket)} + sisa kurang bulan lalu ${formatRupiah(tunggakanSebelumnya)}`;
+                        infoTunggakan.classList.remove('hidden');
+                    } else {
+                        infoTunggakan.classList.add('hidden');
+                        infoTunggakan.textContent = '';
+                    }
+                    updatePreviewKurangBayar();
                 }
             } else {
                 inputNominal.value = '';
+                inputNominalBayar.value = '';
+                infoTunggakan.classList.add('hidden');
+                infoTunggakan.textContent = '';
+                infoKurangBayar.classList.add('hidden');
+                infoKurangBayar.textContent = '';
             }
         });
 
@@ -516,7 +577,8 @@
             e.preventDefault();
             
             const selectedId = inputNama.value;
-            const nominal = inputNominal.value;
+            const totalTagihan = parseInt(inputNominal.value, 10) || 0;
+            const nominalBayar = parseInt(inputNominalBayar.value, 10) || 0;
             const metode = inputMetode.value;
 
             const inputArea = document.getElementById('input-area');
@@ -525,7 +587,7 @@
                 area = localStorage.getItem('userArea');
             }
 
-            if (!selectedId || !nominal || !area) {
+            if (!selectedId || !totalTagihan || !area) {
                 Swal.fire({
                     icon: 'warning',
                     title: 'Data Belum Lengkap',
@@ -534,6 +596,29 @@
                 });
                 return;
             }
+
+            if (!nominalBayar || nominalBayar <= 0) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Nominal Bayar Tidak Valid',
+                    text: 'Masukkan nominal bayar lebih dari Rp 0!',
+                    confirmButtonColor: '#9333ea'
+                });
+                return;
+            }
+
+            if (nominalBayar > totalTagihan) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Nominal Bayar Melebihi Tagihan',
+                    text: `Nominal bayar maksimal adalah ${formatRupiah(totalTagihan)}!`,
+                    confirmButtonColor: '#9333ea'
+                });
+                return;
+            }
+
+            const nominalKurang = Math.max(0, totalTagihan - nominalBayar);
+            const statusTransaksi = nominalKurang > 0 ? 'Kurang Bayar' : 'Lunas';
 
             if (metode === 'Transfer' && inputBukti.files.length === 0) {
                 Swal.fire({
@@ -748,6 +833,8 @@
             const tanggalTransaksi = dObj.toISOString().split('T')[0];
             const adminName = localStorage.getItem('username') || 'Unknown';
 
+            const previousTunggakan = parseInt(client.tunggakan, 10) || 0;
+
             try {
                 await db.collection('transaksi').add({
                     idTransaksi: idTransaksi,
@@ -756,16 +843,19 @@
                     idClient: client.idClient,
                     namaClient: client.nama,
                     odp: client.odp,
-                    nominal: parseInt(nominal),
+                    nominal: nominalBayar,
+                    nominalTagihan: totalTagihan,
+                    nominalKurang: nominalKurang,
+                    previousTunggakan: previousTunggakan,
                     metode: metode,
                     bukti: buktiBase64,
-                    status: 'Lunas',
+                    status: statusTransaksi,
                     area: area,
                     admin: adminName,
                     previousJatuhTempo: client.jatuhTempo || ''
                 });
 
-                // Update Jatuh Tempo (+1 bulan)
+                // Update Jatuh Tempo (+1 bulan) & simpan sisa kurang bayar untuk bulan depan
                 let jtDate = new Date(client.jatuhTempo || Date.now());
                 jtDate.setMonth(jtDate.getMonth() + 1);
                 const newJt = jtDate.toISOString().split('T')[0];
@@ -779,16 +869,19 @@
                 await db.collection('pelanggan').doc(client.idDoc).update({
                     jatuhTempo: newJt,
                     status: newStatus,
-                    isIsolir: false
+                    isIsolir: false,
+                    tunggakan: nominalKurang
                 });
 
-                // Kirim WA Lunas via Fonnte ke Pelanggan
+                // Kirim WA Konfirmasi Pembayaran via Fonnte ke Pelanggan
                 if (client.noWa) {
                     let formattedNumber = client.noWa.trim();
                     if (formattedNumber.startsWith('0')) formattedNumber = '62' + formattedNumber.slice(1);
                     
                     const formatRp = (num) => 'Rp ' + parseInt(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-                    const pesanLunas = `Halo Kak ${client.nama},\n\nTerima kasih! Pembayaran untuk layanan internet Anda telah berhasil kami terima dan verifikasi oleh sistem.\n\nRincian transaksi Anda:\n· ID Client: ${client.idClient}\n· Paket Langganan: ${client.paket || '-'}\n· Nominal Dibayar: ${formatRp(nominal)}\n· Status: LUNAS (Aktif hingga periode berikutnya)\n\nNota/Invoice resmi transaksi ini dapat Anda unduh atau cetak langsung melalui sistem portal pelanggan kami.\n\nJika ada kendala, segera isi form komplain melalui link berikut: 👉 https://wifi-billing-two.vercel.app/form-ticket.html\n\nSelamat menikmati kembali koneksi internet cepat dari kami!\n\nIfangsnesia Customer Care`;
+                    const pesanLunas = nominalKurang > 0
+                        ? `Halo Kak ${client.nama},\n\nTerima kasih! Pembayaran sebagian untuk layanan internet Anda telah kami terima dan catat di sistem.\n\nRincian transaksi Anda:\n· ID Client: ${client.idClient}\n· Paket Langganan: ${client.paket || '-'}\n· Total Tagihan: ${formatRp(totalTagihan)}\n· Nominal Dibayar: ${formatRp(nominalBayar)}\n· Sisa Kurang Bayar: -${formatRp(nominalKurang)} (akan diakumulasikan ke tagihan bulan depan)\n· Status: AKTIF (Kurang Bayar)\n\nJika ada kendala, segera isi form komplain melalui link berikut: 👉 https://wifi-billing-two.vercel.app/form-ticket.html\n\nTerima kasih telah menggunakan layanan kami!\n\nIfangsnesia Customer Care`
+                        : `Halo Kak ${client.nama},\n\nTerima kasih! Pembayaran untuk layanan internet Anda telah berhasil kami terima dan verifikasi oleh sistem.\n\nRincian transaksi Anda:\n· ID Client: ${client.idClient}\n· Paket Langganan: ${client.paket || '-'}\n· Nominal Dibayar: ${formatRp(nominalBayar)}\n· Status: LUNAS (Aktif hingga periode berikutnya)\n\nNota/Invoice resmi transaksi ini dapat Anda unduh atau cetak langsung melalui sistem portal pelanggan kami.\n\nJika ada kendala, segera isi form komplain melalui link berikut: 👉 https://wifi-billing-two.vercel.app/form-ticket.html\n\nSelamat menikmati kembali koneksi internet cepat dari kami!\n\nIfangsnesia Customer Care`;
                     
                     try {
                         const FONNTE_TOKEN = "9cKNttPvb2Fhe8kC5KBR";
@@ -905,10 +998,13 @@
                         <div class="font-bold text-purple-700 text-sm">${tx.idClient}</div>
                         <div class="font-medium text-gray-800 text-sm mt-0.5">${tx.namaClient}</div>
                     </td>
-                    <td class="py-4 px-4 text-right font-bold text-gray-800">${formatRupiah(tx.nominal)}</td>
+                    <td class="py-4 px-4 text-right font-bold text-gray-800">
+                        <div>${formatRupiah(tx.nominal)}</div>
+                        ${(parseInt(tx.nominalKurang, 10) || 0) > 0 ? `<div class="text-xs font-medium text-gray-500 mt-0.5">Kurang: -${formatRupiah(tx.nominalKurang)}</div>` : ''}
+                    </td>
                     <td class="py-4 px-4">
                         <div class="mb-1">${badgeMetode}</div>
-                        <div class="text-xs text-green-600 font-medium">● Berhasil</div>
+                        <div class="text-xs ${(parseInt(tx.nominalKurang, 10) || 0) > 0 ? 'text-gray-600' : 'text-green-600'} font-medium">● ${(parseInt(tx.nominalKurang, 10) || 0) > 0 ? 'Kurang Bayar' : 'Berhasil'}</div>
                     </td>
                     <td class="py-4 px-4">
                         <div class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-gray-100 rounded-md">
@@ -949,8 +1045,9 @@
             const periodeTagihan = formatter.format(dDate);
             const namaPaket = client && client.paket ? "Biaya Langganan " + client.paket : "Biaya Koneksi Internet";
 
+            const isKurang = (parseInt(tx.nominalKurang, 10) || 0) > 0 || (tx.status && tx.status.toLowerCase() !== 'lunas');
             const params = new URLSearchParams({
-                status: 'lunas',
+                status: isKurang ? 'kurang' : 'lunas',
                 idClient: idClient,
                 invNumber: invNumber,
                 tglCetak: tglCetak,
@@ -1100,11 +1197,17 @@
                             const newStatus = isPast ? "Isolir" : "Aktif";
                             const isIsolir = isPast;
                             
-                            batch.update(db.collection('pelanggan').doc(client.idDoc), {
+                            const earliestDeletedTx = txList[txList.length - 1];
+                            const rollbackPelData = {
                                 jatuhTempo: currentJt,
                                 status: newStatus,
                                 isIsolir: isIsolir
-                            });
+                            };
+                            if (earliestDeletedTx && earliestDeletedTx.previousTunggakan !== undefined) {
+                                rollbackPelData.tunggakan = parseInt(earliestDeletedTx.previousTunggakan, 10) || 0;
+                            }
+                            
+                            batch.update(db.collection('pelanggan').doc(client.idDoc), rollbackPelData);
                         }
                     }
                     

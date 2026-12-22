@@ -527,10 +527,13 @@
                         <div class="font-medium text-gray-800 text-sm mt-0.5">${tx.namaClient}</div>
                         <div class="text-xs text-gray-500 mt-0.5">${tx.area || '-'}</div>
                     </td>
-                    <td class="py-4 px-4 text-right font-bold text-gray-800" data-label="Nominal (Rp)">${formatRupiah(tx.nominal)}</td>
+                    <td class="py-4 px-4 text-right font-bold text-gray-800" data-label="Nominal (Rp)">
+                        <div>${formatRupiah(tx.nominal)}</div>
+                        ${(parseInt(tx.nominalKurang, 10) || 0) > 0 ? `<div class="text-xs font-medium text-gray-500 mt-0.5">Kurang: -${formatRupiah(tx.nominalKurang)}</div>` : ''}
+                    </td>
                     <td class="py-4 px-4" data-label="Metode & Status">
                         <div class="mb-1">${badgeMetode}</div>
-                        <div class="text-xs text-green-600 font-medium">● ${tx.status}</div>
+                        <div class="text-xs ${(parseInt(tx.nominalKurang, 10) || 0) > 0 ? 'text-gray-600' : 'text-green-600'} font-medium">● ${tx.status}</div>
                     </td>
                     <td class="py-4 px-4" data-label="Admin / Petugas">
                         <div class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-gray-100 rounded-md">
@@ -673,11 +676,17 @@
                         const newStatus = isPast ? "Isolir" : "Aktif";
                         const isIsolir = isPast;
                         
-                        batch.update(db.collection('pelanggan').doc(client.idDoc), {
+                        const earliestDeletedTx = txList[txList.length - 1];
+                        const rollbackPelData = {
                             jatuhTempo: currentJt,
                             status: newStatus,
                             isIsolir: isIsolir
-                        });
+                        };
+                        if (earliestDeletedTx && earliestDeletedTx.previousTunggakan !== undefined) {
+                            rollbackPelData.tunggakan = parseInt(earliestDeletedTx.previousTunggakan, 10) || 0;
+                        }
+                        
+                        batch.update(db.collection('pelanggan').doc(client.idDoc), rollbackPelData);
                     }
                 }
                 
@@ -734,8 +743,9 @@
             const periodeTagihan = formatter.format(dDate);
             const namaPaket = client && client.paket ? "Biaya Langganan " + client.paket : "Biaya Koneksi Internet";
 
+            const isKurang = (parseInt(tx.nominalKurang, 10) || 0) > 0 || (tx.status && tx.status.toLowerCase() !== 'lunas');
             const params = new URLSearchParams({
-                status: 'lunas',
+                status: isKurang ? 'kurang' : 'lunas',
                 idClient: idClient,
                 invNumber: invNumber,
                 tglCetak: tglCetak,
@@ -842,6 +852,8 @@
                 if (!mbps && tx.mbps) mbps = parseInt(tx.mbps, 10) || 0;
                 
                 const nominal = parseInt(tx.nominal) || 0;
+                const biaya = parseInt(tx.nominalTagihan) || nominal;
+                const nominalKurang = parseInt(tx.nominalKurang) || 0;
                 let cash = 0;
                 let tf = 0;
                 const metode = (tx.metode || '').trim().toUpperCase();
@@ -864,13 +876,14 @@
 
                 return {
                     tgl: tglFmt,
-                    biaya: nominal,
+                    biaya: biaya,
                     nama: tx.namaClient || client.namaClient || '-',
                     id: tx.idClient || '-',
                     noHp: noHp,
                     mbps: mbps,
                     cash: cash,
                     tf: tf,
+                    kurang: nominalKurang,
                     ppn: ppn,
                     bph: bph,
                     pph: pph,
@@ -883,6 +896,7 @@
             let allTotalMbps = 0;
             let allTotalCash = 0;
             let allTotalTf = 0;
+            let allTotalKurang = 0;
             let allTotalPpn = 0;
             let allTotalBph = 0;
             let allTotalPph = 0;
@@ -892,6 +906,7 @@
                 allTotalMbps += row.mbps;
                 allTotalCash += row.cash;
                 allTotalTf += row.tf;
+                allTotalKurang += row.kurang;
                 allTotalPpn += row.ppn;
                 allTotalBph += row.bph;
                 allTotalPph += row.pph;
@@ -902,6 +917,7 @@
             const allNetTotal = allTotalBayar - allTotalPajak;
 
             const formatRupiah = (num) => 'Rp ' + Math.round(num || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+            const formatKurang = (num) => (Math.round(num || 0) > 0 ? '-' + formatRupiah(num) : 'Rp 0');
 
             // FORMAT PERIODE & AREA
             const monthNames = [
@@ -988,7 +1004,7 @@
                 <table>
                     <thead>
                         <tr>
-                            <th colspan="13" class="no-border" style="padding: 0 0 6px 0; text-align: left;">
+                            <th colspan="14" class="no-border" style="padding: 0 0 6px 0; text-align: left;">
                                 <div class="header-container">
                                     <div class="header-title">LAPORAN TRANSAKSI BULANAN</div>
                                     <div class="info-section">
@@ -1002,6 +1018,7 @@
                             <th rowspan="2" style="width: 30px;">NO</th>
                             <th colspan="6">IDENTITAS KLIENT</th>
                             <th colspan="2">PEMBAYARAN</th>
+                            <th rowspan="2">NOMINAL KURANG</th>
                             <th colspan="3">PAJAK</th>
                             <th rowspan="2">KET</th>
                         </tr>
@@ -1036,6 +1053,7 @@
                         <td>${row.mbps}</td>
                         <td style="text-align:right;">${formatRupiah(row.cash)}</td>
                         <td style="text-align:right;">${formatRupiah(row.tf)}</td>
+                        <td style="text-align:right;">${formatKurang(row.kurang)}</td>
                         <td style="text-align:right;">${formatRupiah(row.ppn)}</td>
                         <td style="text-align:right;">${formatRupiah(row.bph)}</td>
                         <td style="text-align:right;">${formatRupiah(row.pph)}</td>
@@ -1052,6 +1070,7 @@
                             <td>${allTotalMbps}</td>
                             <td style="text-align:right;">${formatRupiah(allTotalCash)}</td>
                             <td style="text-align:right;">${formatRupiah(allTotalTf)}</td>
+                            <td style="text-align:right;">${formatKurang(allTotalKurang)}</td>
                             <td style="text-align:right;">${formatRupiah(allTotalPpn)}</td>
                             <td style="text-align:right;">${formatRupiah(allTotalBph)}</td>
                             <td style="text-align:right;">${formatRupiah(allTotalPph)}</td>
@@ -1061,6 +1080,7 @@
                             <td colspan="6" style="text-align: center;">GRAND TOTAL</td>
                             <td>MBPS</td>
                             <td colspan="2" style="text-align:center;">${formatRupiah(allTotalBayar)}</td>
+                            <td style="text-align:center; font-size: 8px;">TOTAL KURANG</td>
                             <td colspan="3" style="text-align:center;">${formatRupiah(allTotalPajak)}</td>
                             <td style="text-align:center; font-size: 13px; font-weight: bold; background-color: #ffffff;">${formatRupiah(allNetTotal)}</td>
                         </tr>
@@ -1178,6 +1198,8 @@
                 if (!mbps && tx.mbps) mbps = parseInt(tx.mbps, 10) || 0;
                 
                 const nominal = parseInt(tx.nominal, 10) || 0;
+                const biaya = parseInt(tx.nominalTagihan, 10) || nominal;
+                const nominalKurang = parseInt(tx.nominalKurang, 10) || 0;
                 let cash = 0;
                 let tf = 0;
                 const metode = (tx.metode || '').trim().toUpperCase();
@@ -1195,13 +1217,14 @@
                 return {
                     tglSerial: tglSerial,
                     tglFallback: tx.tanggalTransaksi || '-',
-                    biaya: nominal,
+                    biaya: biaya,
                     nama: String(tx.namaClient || client.namaClient || '-'),
                     id: String(tx.idClient || '-'),
                     noHp: String(noHp),
                     mbps: mbps,
                     cash: cash,
                     tf: tf,
+                    kurang: nominalKurang,
                     ppn: ppn,
                     bph: bph,
                     pph: pph,
@@ -1213,6 +1236,7 @@
             let allTotalMbps = 0;
             let allTotalCash = 0;
             let allTotalTf = 0;
+            let allTotalKurang = 0;
             let allTotalPpn = 0;
             let allTotalBph = 0;
             let allTotalPph = 0;
@@ -1221,6 +1245,7 @@
                 allTotalMbps += row.mbps;
                 allTotalCash += row.cash;
                 allTotalTf += row.tf;
+                allTotalKurang += row.kurang;
                 allTotalPpn += row.ppn;
                 allTotalBph += row.bph;
                 allTotalPph += row.pph;
@@ -1232,6 +1257,7 @@
 
             // Format Number Excel: Currency Rupiah ([$Rp-421]#,##0) & Built-in Short Date (m/d/yy = numFmtId 14)
             const CURRENCY_FMT = '[$Rp-421]#,##0';
+            const MINUS_CURRENCY_FMT = '[$Rp-421]#,##0;-[$Rp-421]#,##0';
             const SHORT_DATE_FMT = 'm/d/yy';
 
             // FORMAT PERIODE & AREA
@@ -1280,7 +1306,7 @@
             // Row 0 (Excel Row 1): Info Atas
             ws_data.push([
                 `PERIODE ${periodeFormatted}`, null, null, null,
-                'LAPORAN TRANSAKSI BULANAN', null, null, null, null, null, null,
+                'LAPORAN TRANSAKSI BULANAN', null, null, null, null, null, null, null,
                 `AREA ${areaVal}`, null
             ]);
 
@@ -1289,6 +1315,7 @@
                 'NO',
                 'IDENTITAS KLIENT', null, null, null, null, null,
                 'PEMBAYARAN', null,
+                'NOMINAL KURANG',
                 'PAJAK', null, null,
                 'KET'
             ]);
@@ -1296,6 +1323,7 @@
                 null,
                 'TGL', 'BIAYA', 'NAMA', 'ID', 'NO HP', 'MBPS',
                 'CASH', 'TF',
+                null,
                 'PPN 11%', 'BPH USO KSO 1,75%', 'PPH 23 2%',
                 null
             ]);
@@ -1313,6 +1341,7 @@
                     row.mbps,
                     row.cash,
                     row.tf,
+                    row.kurang > 0 ? -row.kurang : 0,
                     row.ppn,
                     row.bph,
                     row.pph,
@@ -1333,6 +1362,7 @@
                 allTotalMbps,
                 allTotalCash,
                 allTotalTf,
+                allTotalKurang > 0 ? -allTotalKurang : 0,
                 allTotalPpn,
                 allTotalBph,
                 allTotalPph,
@@ -1346,6 +1376,7 @@
                 'GRAND TOTAL', null, null, null, null, null,
                 'MBPS',
                 allTotalBayar, null,
+                'TOTAL KURANG',
                 allTotalPajak, null, null,
                 allNetTotal
             ]);
@@ -1354,7 +1385,7 @@
             const ws = XLSX.utils.aoa_to_sheet(ws_data);
 
             // TAHAP 3B: TERAPKAN FORMAT SHORT DATE, CURRENCY, & RUMUS KALKULASI
-            const currencyCols = [2, 7, 8, 9, 10, 11]; // C (BIAYA), H (CASH), I (TF), J (PPN), K (BPH), L (PPH)
+            const currencyCols = [2, 7, 8, 10, 11, 12]; // C (BIAYA), H (CASH), I (TF), K (PPN), L (BPH), M (PPH)
             for (let r = firstDataRowIdx; r <= lastDataRowIdx; r++) {
                 // Kolom B (TGL) -> Short Date
                 const tglAddr = XLSX.utils.encode_cell({ r: r, c: 1 });
@@ -1368,6 +1399,11 @@
                         ws[addr].z = CURRENCY_FMT;
                     }
                 });
+                // Kolom J (NOMINAL KURANG) -> Currency dengan tanda minus
+                const kurangAddr = XLSX.utils.encode_cell({ r: r, c: 9 });
+                if (ws[kurangAddr] && ws[kurangAddr].t === 'n') {
+                    ws[kurangAddr].z = MINUS_CURRENCY_FMT;
+                }
             }
 
             // Rumus Footer Row 1 (SUB TOTAL)
@@ -1391,63 +1427,70 @@
             ws[XLSX.utils.encode_cell({ r: footerRow1Idx, c: 9 })] = {
                 t: 'n',
                 f: `SUM(J${firstDataExcelRow}:J${lastDataExcelRow})`,
-                v: allTotalPpn,
-                z: CURRENCY_FMT
+                v: allTotalKurang > 0 ? -allTotalKurang : 0,
+                z: MINUS_CURRENCY_FMT
             };
             ws[XLSX.utils.encode_cell({ r: footerRow1Idx, c: 10 })] = {
                 t: 'n',
                 f: `SUM(K${firstDataExcelRow}:K${lastDataExcelRow})`,
-                v: allTotalBph,
+                v: allTotalPpn,
                 z: CURRENCY_FMT
             };
             ws[XLSX.utils.encode_cell({ r: footerRow1Idx, c: 11 })] = {
                 t: 'n',
                 f: `SUM(L${firstDataExcelRow}:L${lastDataExcelRow})`,
+                v: allTotalBph,
+                z: CURRENCY_FMT
+            };
+            ws[XLSX.utils.encode_cell({ r: footerRow1Idx, c: 12 })] = {
+                t: 'n',
+                f: `SUM(M${firstDataExcelRow}:M${lastDataExcelRow})`,
                 v: allTotalPph,
                 z: CURRENCY_FMT
             };
 
-            // Rumus Footer Row 2 (GRAND TOTAL)
+            // Rumus Footer Row 2 (GRAND TOTAL) — H:I hanya menjumlahkan CASH + TF, tidak menjumlahkan NOMINAL KURANG (J)
             ws[XLSX.utils.encode_cell({ r: footerRow2Idx, c: 7 })] = {
                 t: 'n',
                 f: `SUM(H${subTotalExcelRow}:I${subTotalExcelRow})`,
                 v: allTotalBayar,
                 z: CURRENCY_FMT
             };
-            ws[XLSX.utils.encode_cell({ r: footerRow2Idx, c: 9 })] = {
+            ws[XLSX.utils.encode_cell({ r: footerRow2Idx, c: 10 })] = {
                 t: 'n',
-                f: `SUM(J${subTotalExcelRow}:L${subTotalExcelRow})`,
+                f: `SUM(K${subTotalExcelRow}:M${subTotalExcelRow})`,
                 v: allTotalPajak,
                 z: CURRENCY_FMT
             };
-            ws[XLSX.utils.encode_cell({ r: footerRow2Idx, c: 12 })] = {
+            ws[XLSX.utils.encode_cell({ r: footerRow2Idx, c: 13 })] = {
                 t: 'n',
-                f: `H${grandTotalExcelRow}-J${grandTotalExcelRow}`,
+                f: `H${grandTotalExcelRow}-K${grandTotalExcelRow}`,
                 v: allNetTotal,
                 z: CURRENCY_FMT
             };
 
-            // TAHAP 4: MERGE CELLS (Sesuai Lampiran 2 & 3)
+            // TAHAP 4: MERGE CELLS (14 Kolom: A..N)
             ws['!merges'] = [
                 // Info baris atas
                 { s: { r: 0, c: 0 }, e: { r: 0, c: 2 } },   // PERIODE (A1:C1)
-                { s: { r: 0, c: 4 }, e: { r: 0, c: 8 } },   // JUDUL (E1:I1)
-                { s: { r: 0, c: 11 }, e: { r: 0, c: 12 } }, // AREA (L1:M1)
+                { s: { r: 0, c: 4 }, e: { r: 0, c: 9 } },   // JUDUL (E1:J1)
+                { s: { r: 0, c: 12 }, e: { r: 0, c: 13 } }, // AREA (M1:N1)
 
                 // Header tabel
                 { s: { r: 1, c: 0 }, e: { r: 2, c: 0 } },   // NO (A2:A3)
                 { s: { r: 1, c: 1 }, e: { r: 1, c: 6 } },   // IDENTITAS KLIENT (B2:G2)
                 { s: { r: 1, c: 7 }, e: { r: 1, c: 8 } },   // PEMBAYARAN (H2:I2)
-                { s: { r: 1, c: 9 }, e: { r: 1, c: 11 } },  // PAJAK (J2:L2)
-                { s: { r: 1, c: 12 }, e: { r: 2, c: 12 } }, // KET (M2:M3)
+                { s: { r: 1, c: 9 }, e: { r: 2, c: 9 } },   // NOMINAL KURANG (J2:J3)
+                { s: { r: 1, c: 10 }, e: { r: 1, c: 12 } }, // PAJAK (K2:M2)
+                { s: { r: 1, c: 13 }, e: { r: 2, c: 13 } }, // KET (N2:N3)
 
                 // Footer Row 1 (SUB TOTAL)
                 { s: { r: footerRow1Idx, c: 0 }, e: { r: footerRow1Idx, c: 5 } }, // SUB TOTAL (A:F)
 
                 // Footer Row 2 (GRAND TOTAL)
-                { s: { r: footerRow2Idx, c: 0 }, e: { r: footerRow2Idx, c: 5 } }, // GRAND TOTAL (A:F)
-                { s: { r: footerRow2Idx, c: 7 }, e: { r: footerRow2Idx, c: 8 } }, // TOTAL BAYAR (H:I)
-                { s: { r: footerRow2Idx, c: 9 }, e: { r: footerRow2Idx, c: 11 } } // TOTAL PAJAK (J:L)
+                { s: { r: footerRow2Idx, c: 0 }, e: { r: footerRow2Idx, c: 5 } },  // GRAND TOTAL (A:F)
+                { s: { r: footerRow2Idx, c: 7 }, e: { r: footerRow2Idx, c: 8 } },  // TOTAL BAYAR (H:I)
+                { s: { r: footerRow2Idx, c: 10 }, e: { r: footerRow2Idx, c: 12 } } // TOTAL PAJAK (K:M)
             ];
 
             // TAHAP 5: LEBAR KOLOM (Auto Widths Sesuai Isi)
@@ -1461,6 +1504,7 @@
                 { wch: 8 },  // MBPS
                 { wch: 18 }, // CASH
                 { wch: 18 }, // TF
+                { wch: 18 }, // NOMINAL KURANG
                 { wch: 16 }, // PPN 11%
                 { wch: 22 }, // BPH USO KSO 1,75%
                 { wch: 16 }, // PPH 23 2%
